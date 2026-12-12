@@ -1,90 +1,252 @@
+
 package com.example.schedulewidget
 
 import java.util.Calendar
 
-// Расписание и логика: какой сейчас урок, где он и когда следующее обновление.
 object Schedule {
-    const val GROUP = 1 // поставь 2, если ты во 2 группе (меняет кабинеты информатики и шетел тілі)
+    const val GROUP = 1
 
-    private val START = intArrayOf(480, 540, 600, 660, 720, 780, 840, 900) // начало уроков в минутах от полуночи
-    private const val LEN = 45
+    private val starts = intArrayOf(480, 525, 575, 625, 670, 715, 760, 805)
+    private val ends = intArrayOf(520, 565, 615, 665, 710, 755, 800, 845)
 
-    // r1 = кабинет для 1 группы, r2 = для 2 группы. Пустая строка = кабинет не указан в расписании.
-    class L(val name: String, val r1: String, val r2: String = r1) {
-        val room: String get() = if (GROUP == 2) r2 else r1
-    }
-
-    private val inf = L("Информатика", "421", "423")
-    private val fl = L("Шетел тілі", "414", "333")
-
-    // null = урока нет. Впиши недостающие кабинеты вместо "".
-    private val week: Map<Int, List<L?>> = mapOf(
-        Calendar.MONDAY to listOf(L("Сынып сағаты", "311"), L("Алгебра", "408"), L("Химия", "331"), L("К.тарих", ""), L("БАД", "216"), L("Д/ш", ""), L("Биохимия", ""), L("Кауіпсіздік II апта", "")),
-        Calendar.TUESDAY to listOf(inf, L("Орыс тілі", "310"), L("Биология", ""), L("Физика", "422"), L("Геометрия", "408"), fl, L("География", "430"), L("Зан III апта", "324")),
-        Calendar.WEDNESDAY to listOf(L("Казак тілі", "311"), L("Химия", ""), fl, L("Алгебра", "408"), L("Д/ш", ""), L("Орыс тілі", "310"), L("Геометрия", "408"), L("Зан III апта", "")),
-        Calendar.THURSDAY to listOf(L("Алгебра", "408"), L("География", "430"), L("Биология", ""), L("Казак адебиет", "311"), inf, fl, L("Кауіпсіздік II апта", ""), null),
-        Calendar.FRIDAY to listOf(L("Д.тарих", "324"), L("Физика", "422"), L("К.тарих", ""), L("Алгебра", "408"), L("Казак адебиет", "311"), L("Д/ш", ""), L("Кукык", ""), L("Химия В", ""))
+    private data class Lesson(
+        val name: String,
+        val room: String
     )
 
-    class State(
+    private val info = Lesson("Информатика", "421")
+    private val language = Lesson("Шетел тілі", "414")
+
+    private val week: Map<Int, List<Lesson?>> = mapOf(
+        Calendar.MONDAY to listOf(
+            Lesson("Сынып сағаты", "311"),
+            Lesson("Алгебра", "408"),
+            Lesson("Химия", "331"),
+            Lesson("К.тарих", "367"),
+            Lesson("БАД", "216"),
+            Lesson("Д/ш", "Спортзал"),
+            Lesson("Биохимия", "435")
+        ),
+        Calendar.TUESDAY to listOf(
+            info,
+            Lesson("Орыс тілі", "310"),
+            Lesson("Биология", "435"),
+            Lesson("Физика", "422"),
+            Lesson("Геометрия", "408"),
+            language,
+            Lesson("География", "430")
+        ),
+        Calendar.WEDNESDAY to listOf(
+            Lesson("Қазақ тілі", "311"),
+            Lesson("Химия", "312"),
+            language,
+            Lesson("Алгебра", "408"),
+            Lesson("Д/ш", "Спортзал"),
+            Lesson("Орыс тілі", "310"),
+            Lesson("Геометрия", "408")
+        ),
+        Calendar.THURSDAY to listOf(
+            Lesson("Алгебра", "408"),
+            Lesson("География", "430"),
+            Lesson("Биология", "435"),
+            Lesson("Қазақ әдебиеті", "311"),
+            info,
+            language
+        ),
+        Calendar.FRIDAY to listOf(
+            Lesson("Д.тарих", "367"),
+            Lesson("Физика", "422"),
+            Lesson("К.тарих", "367"),
+            Lesson("Алгебра", "408"),
+            Lesson("Қазақ әдебиеті", "311"),
+            Lesson("Д/ш", "Спортзал")
+        )
+    )
+
+    private data class Entry(
+        val number: Int,
+        val lesson: Lesson,
+        val start: Int,
+        val end: Int
+    )
+
+    data class WidgetState(
+        val dayTitle: String,
         val status: String,
+        val mood: String,
         val subject: String,
         val room: String,
-        val countdownTo: Long?, // время (мс), до которого идёт обратный отсчёт
-        val footer: String,
-        val nextUpdate: Long    // когда виджету пора обновиться
+        val time: String,
+        val progress: Int,
+        val progressLabel: String,
+        val upcomingHeader: String,
+        val upcomingRows: List<String>,
+        val nextUpdate: Long
     )
 
-    private fun roomTxt(l: L) = if (l.room.isEmpty()) "каб. —" else "каб. ${l.room}"
-    private fun fmt(m: Int) = "%02d:%02d".format(m / 60, m % 60)
+    private fun fmt(value: Int) =
+        "%02d:%02d".format(value / 60, value % 60)
 
-    fun state(now: Calendar): State {
-        val midnight = (now.clone() as Calendar).apply {
-            set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
-        }.timeInMillis
-        fun at(m: Int) = midnight + m * 60_000L
-        val min = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE)
-        val dow = now.get(Calendar.DAY_OF_WEEK)
+    private fun dayTitle(day: Int) = when (day) {
+        Calendar.MONDAY -> "ПОНЕДЕЛЬНИК"
+        Calendar.TUESDAY -> "ВТОРНИК"
+        Calendar.WEDNESDAY -> "СРЕДА"
+        Calendar.THURSDAY -> "ЧЕТВЕРГ"
+        Calendar.FRIDAY -> "ПЯТНИЦА"
+        Calendar.SATURDAY -> "СУББОТА"
+        Calendar.SUNDAY -> "ВОСКРЕСЕНЬЕ"
+        else -> "РАСПИСАНИЕ"
+    }
 
-        // список (номер, урок, начало в минутах) для дня недели
-        fun lessons(d: Int) = (week[d] ?: emptyList()).mapIndexedNotNull { i, l -> l?.let { Triple(i, it, START[i]) } }
-
-        val today = lessons(dow)
-
-        // 1. Идёт урок
-        val cur = today.firstOrNull { min >= it.third && min < it.third + LEN }
-        if (cur != null) {
-            val end = cur.third + LEN
-            val next = today.firstOrNull { it.third > cur.third }
-            return State(
-                "Идёт урок", cur.second.name, roomTxt(cur.second), at(end),
-                if (next != null) "Дальше: ${next.second.name}, ${roomTxt(next.second)}, ${fmt(next.third)}" else "Это последний урок",
-                at(end)
-            )
+    private fun entries(day: Int): List<Entry> =
+        (week[day] ?: emptyList()).mapIndexed { index, lesson ->
+            Entry(index + 1, lesson!!, starts[index], ends[index])
         }
 
-        // 2. Перемена или время до первого урока
-        val nxt = today.firstOrNull { it.third > min }
-        if (nxt != null) {
-            val wasLesson = today.any { it.third + LEN <= min }
-            return State(
-                if (wasLesson) "Перемена, следующий урок" else "Первый урок",
-                nxt.second.name, roomTxt(nxt.second), at(nxt.third),
-                "Звонок в ${fmt(nxt.third)}", at(nxt.third)
-            )
+    private fun row(entry: Entry): String {
+        val room = if (entry.lesson.room == "Спортзал") {
+            "спортзал"
+        } else {
+            "каб. ${entry.lesson.room}"
+        }
+        return "${entry.number}  ${fmt(entry.start)}–${fmt(entry.end)}  ${entry.lesson.name} · $room"
+    }
+
+    private fun nextSchoolMorning(now: Calendar): Long {
+        val target = (now.clone() as Calendar).apply {
+            set(Calendar.HOUR_OF_DAY, 7)
+            set(Calendar.MINUTE, 55)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        do {
+            target.add(Calendar.DAY_OF_YEAR, 1)
+        } while (
+            target.get(Calendar.DAY_OF_WEEK) == Calendar.SATURDAY ||
+            target.get(Calendar.DAY_OF_WEEK) == Calendar.SUNDAY
+        )
+        return target.timeInMillis
+    }
+
+    private fun nextRefresh(now: Calendar, minute: Int): Long {
+        val day = now.get(Calendar.DAY_OF_WEEK)
+        val schoolDay = day in Calendar.MONDAY..Calendar.FRIDAY
+
+        if (schoolDay && minute in 475..850) {
+            return (now.timeInMillis / 60000L + 1L) * 60000L + 500L
         }
 
-        // 3. Уроки закончились или выходной: показываем первый урок следующего учебного дня
-        var d = dow
-        var add = 0
-        do { d = d % 7 + 1; add++ } while (d == Calendar.SATURDAY || d == Calendar.SUNDAY)
-        val first = lessons(d).first()
-        val school = dow in Calendar.MONDAY..Calendar.FRIDAY
-        return State(
-            if (school) "Уроки закончились" else "Выходной",
-            first.second.name, roomTxt(first.second), null,
-            (if (add == 1) "Завтра" else "В понедельник") + " в ${fmt(first.third)}",
-            at(24 * 60) + 60_000L
+        val morning = (now.clone() as Calendar).apply {
+            set(Calendar.HOUR_OF_DAY, 7)
+            set(Calendar.MINUTE, 55)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+
+        if (schoolDay && minute < 475 && now.timeInMillis < morning.timeInMillis) {
+            return morning.timeInMillis
+        }
+
+        return nextSchoolMorning(now)
+    }
+
+    fun widgetState(now: Calendar): WidgetState {
+        val day = now.get(Calendar.DAY_OF_WEEK)
+        val minute = now.get(Calendar.HOUR_OF_DAY) * 60 +
+            now.get(Calendar.MINUTE)
+        val precise = minute + now.get(Calendar.SECOND) / 60.0
+        val today = entries(day)
+
+        val current = today.firstOrNull {
+            precise >= it.start && precise < it.end
+        }
+
+        val upcoming: List<Entry>
+        val status: String
+        val mood: String
+        val subject: String
+        val room: String
+        val time: String
+        val progress: Int
+        val progressLabel: String
+
+        if (current != null) {
+            progress = (
+                (precise - current.start) /
+                    (current.end - current.start) * 100
+                ).toInt().coerceIn(0, 99)
+
+            mood = when {
+                progress < 25 -> "😁"
+                progress < 60 -> "🙂"
+                progress < 85 -> "😎"
+                else -> "🔥"
+            }
+
+            status = "ИДЁТ УРОК"
+            subject = current.lesson.name
+            room = if (current.lesson.room == "Спортзал") {
+                "Спортзал"
+            } else {
+                "Каб. ${current.lesson.room}"
+            }
+            time = "${fmt(current.start)}–${fmt(current.end)}"
+            progressLabel = "$progress% прошло"
+            upcoming = today.filter { it.start > current.start }
+        } else {
+            upcoming = today.filter { it.start > minute }
+            val next = upcoming.firstOrNull()
+            progress = 0
+
+            if (next != null) {
+                val hadLesson = today.any { it.end <= minute }
+
+                status = if (hadLesson) "☕ ПЕРЕМЕНА" else "СКОРО УРОК"
+                mood = if (hadLesson) "☕" else "⏰"
+                subject = next.lesson.name
+                room = if (next.lesson.room == "Спортзал") {
+                    "Спортзал"
+                } else {
+                    "Каб. ${next.lesson.room}"
+                }
+                time = if (hadLesson) {
+                    "Следующий · ${fmt(next.start)}"
+                } else {
+                    "Начало · ${fmt(next.start)}"
+                }
+                progressLabel = "До звонка"
+            } else {
+                val weekend = day == Calendar.SATURDAY ||
+                    day == Calendar.SUNDAY
+
+                status = if (weekend) "ВЫХОДНОЙ" else "НА СЕГОДНЯ ВСЁ"
+                mood = if (weekend) "🌙" else "😌"
+                subject = if (weekend) "Отдыхай!" else "Уроки закончились"
+                room = ""
+                time = ""
+                progressLabel = if (weekend) {
+                    "Хороших выходных"
+                } else {
+                    "Можно отдыхать"
+                }
+            }
+        }
+
+        val rows = upcoming.take(7).map { row(it) }
+        val header = "ДАЛЬШЕ · ${rows.size}"
+
+        return WidgetState(
+            dayTitle(day),
+            status,
+            mood,
+            subject,
+            room,
+            time,
+            progress,
+            progressLabel,
+            header,
+            rows,
+            nextRefresh(now, minute)
         )
     }
 }
